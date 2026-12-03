@@ -49,8 +49,17 @@ function clean(dir) {
   rmSync(dir, { recursive: true, force: true })
 }
 
+/**
+ * 测试用 git 身份：CI 与裸机常缺 user.name/email（`Author identity unknown`
+ * 会让所有 commit 失败）。用 `-c` 就地注入，不依赖调用方的全局配置。
+ */
+const GIT_IDENTITY = [
+  '-c', 'user.name=dsh-memory-evolve-test',
+  '-c', 'user.email=test@dsh-memory-evolve.local',
+]
+
 function git(dir, args, { allowFail = false } = {}) {
-  const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] })
+  const r = spawnSync('git', [...GIT_IDENTITY, ...args], { cwd: dir, encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] })
   if (r.status !== 0 && !allowFail) throw new Error(`git ${args.join(' ')} 失败：${r.stderr}`)
   return String(r.stdout ?? '').trim()
 }

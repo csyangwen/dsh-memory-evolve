@@ -64,8 +64,8 @@ test('defaultRoots：始终包含主目录；darwin 包含 /Volumes', () => {
   const roots = defaultRoots('darwin')
   assert.ok(roots.length >= 1)
   assert.ok(roots.includes(homedir()))
-  // darwin 上真实 /Volumes 存在
-  assert.ok(existsSync('/Volumes'))
+  // /Volumes 只在真实 macOS 上存在；这里断言的是「宿主有没有」，跨平台跑必须守卫。
+  if (process.platform === 'darwin') assert.ok(existsSync('/Volumes'))
   const winRoots = defaultRoots('win32')
   // PR #32（全盘搜索卡死修复）：win32 只收集「探测存在」的盘符——home 所在
   // 盘只扫 homedir（不含 C:\Windows 等系统目录），其余盘加盘符根。macOS
@@ -73,14 +73,22 @@ test('defaultRoots：始终包含主目录；darwin 包含 /Volumes', () => {
   assert.ok(winRoots.length === 0 || winRoots.includes(homedir()))
 })
 
-test('resolveProviders：auto 按平台排序并探测（本机 darwin → mdfind 优先）', () => {
+test('resolveProviders：auto 按平台排序并探测（可用性由本机决定）', () => {
   const chain = resolveProviders(baseConfig(), 'darwin')
   const names = chain.map((p) => p.name)
-  assert.ok(names[0] === 'mdfind', `期望 mdfind 优先，实际 ${names.join(',')}`)
-  assert.ok(names.includes('walk'))
-  // 显式顺序
+  // provider 是否可用取决于本机探测（mdfind 只在 macOS、rg/es 需已安装），
+  // 所以跨平台只能断言「顺序被遵守 + walk 兜底」；macOS 上再断言 mdfind 优先。
+  assert.deepEqual(names, ['mdfind', 'rg', 'walk'].filter((n) => names.includes(n)))
+  assert.ok(names.includes('walk'), `walk 必须可用，实际 ${names.join(',')}`)
+  if (process.platform === 'darwin') {
+    assert.equal(names[0], 'mdfind', `期望 mdfind 优先，实际 ${names.join(',')}`)
+  }
+  // 显式顺序：请求顺序必须被遵守；不可用的 provider 会被探测过滤掉
+  // （本机可能没装 rg），所以断言「保留者是请求列表的有序子序列」。
   const explicit = resolveProviders(baseConfig({ searchDocsProviders: ['rg', 'walk'] }), 'darwin')
-  assert.deepEqual(explicit.map((p) => p.name), ['rg', 'walk'])
+  const explicitNames = explicit.map((p) => p.name)
+  assert.deepEqual(explicitNames, ['rg', 'walk'].filter((n) => explicitNames.includes(n)))
+  assert.ok(explicitNames.includes('walk'), `walk 必须可用，实际 ${explicitNames.join(',')}`)
   // 未知 provider 报错
   assert.throws(() => resolveProviders(baseConfig({ searchDocsProviders: ['nope'] }), 'darwin'))
 })
@@ -219,7 +227,11 @@ test('控制器：启用注册、禁用注销、状态', () => {
   assert.equal(registered?.name, 'memory_evolve_search_local_files', '启用后注册工具')
   const status = ctrl.status()
   assert.equal(status.enabled, true)
-  assert.deepEqual(status.providers, ['mdfind', 'rg', 'walk'])
+  // 用真实平台解析 provider 链：顺序须与平台默认顺序一致，且 walk 兜底。
+  const auto = process.platform === 'darwin' ? ['mdfind', 'rg', 'walk']
+    : process.platform === 'win32' ? ['es', 'rg', 'walk'] : ['rg', 'walk']
+  assert.deepEqual(status.providers, auto.filter((n) => status.providers.includes(n)))
+  assert.ok(status.providers.includes('walk'), `walk 必须可用，实际 ${status.providers.join(',')}`)
   enabled = false
   ctrl.sync()
   assert.equal(registered, null, '禁用后注销工具')

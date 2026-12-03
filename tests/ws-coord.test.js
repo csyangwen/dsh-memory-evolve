@@ -17,7 +17,7 @@
  */
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { WsCoordStore, buildWsCoordBlock, wsToolDefinitions, installWsCoord } from '../lib/coi/ws-coord.js'
@@ -83,7 +83,9 @@ test('declare：登记文件/服务 + TTL + 重复声明刷新 + conflicts 检�
   const first = store.declare({ sessionId: 'A', cwd: '/w', targets: [{ path: 'a.js', note: '重构' }], ttlSeconds: 60 })
   assert.equal(first.declared.length, 1)
   assert.equal(first.conflicts.length, 0)
-  assert.equal(first.declared[0].target, '/w/a.js')
+  // 目标会被 path.resolve 归一化成绝对路径：POSIX 上是 /w/a.js，
+  // Windows 上 /w 是「当前盘符下的 \w」，归一化结果为 D:\w\a.js。
+  assert.equal(first.declared[0].target, resolve('/w/a.js'))
   assert.equal(first.declared[0].kind, 'file')
   assert.equal(first.declared[0].source, 'declared')
   assert.ok(first.declared[0].expiresAt > Date.now())
@@ -171,7 +173,7 @@ test('clearObserved：只清自动登记锁，保留声明锁', async () => {
   store.clearObserved('A')
   const locks = store.list({ cwd: '/w' })
   assert.equal(locks.length, 1)
-  assert.equal(locks[0].target, '/w/a.js')
+  assert.equal(locks[0].target, resolve('/w/a.js'))
   assert.equal(locks[0].source, 'declared')
   rmSync(dir, { recursive: true, force: true })
 })

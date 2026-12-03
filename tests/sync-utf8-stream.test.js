@@ -15,8 +15,10 @@
  *      setImmediate`——分块边界由测试显式控制，不依赖 OS 管道时序（真实子进程 +
  *      定时分写的写法曾被外援复核证伪为可假绿：父进程稍慢，两段就被合并成一个
  *      data 事件，回归当场失效）。
- *   2. **集成冒烟**：PATH 前置「假 git」二进制走真实 spawn。OS 分块时机不受控，
- *      只验证真实子进程链路能正确拼接、不产生 U+FFFD，**不承担回归守卫职责**。
+ *   2. **集成冒烟**：用 node 执行「假 git」脚本走真实 spawn（注入 spawnFn，
+ *      不用 PATH 前置扩展名无关的脚本——Windows 上 spawn 不认 shebang 脚本）。
+ *      OS 分块时机不受控，只验证真实子进程链路能正确拼接、不产生 U+FFFD，
+ *      **不承担回归守卫职责**。
  *
  * 说明：修复后"不完整的多字节序列"会被 StringDecoder 留在解码器里、等下一块补齐，
  * 因此**不能用 data 事件条数**做前提断言。本文件改用"同一分块序列交给旧的逐块解码
@@ -27,7 +29,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runGit } from '../lib/sync/repo.js'
@@ -123,32 +126,31 @@ test('runGit 流式解码：连续多字符逐字节投递（最坏分块）后�
   assert.equal(result.stdout.includes('\uFFFD'), false, `逐字节分块被解码损坏：${JSON.stringify(result.stdout)}`)
 })
 
-test('集成冒烟：真实子进程链路（假 git 二进制）不产生 U+FFFD', async () => {
+test('集成冒烟：真实子进程链路（假 git 脚本）不产生 U+FFFD', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-git-utf8-'))
   const bin = mkdtempSync(join(tmpdir(), 'dsh-fakegit-'))
-  const fake = join(bin, 'git')
+  const fake = join(bin, 'git.js')
   // 假 git：先写「记」+「忆」的首字节，60ms 后补写剩余两字节再退出（在 write 回调
   // 里退出，避免 process.exit 抢在 flush 之前把第二段截掉）。两段是否被 OS 合并成
   // 一个 data 事件不确定，故本用例只做冒烟：修复后无论怎么分块都必须无 U+FFFD。
-  writeFileSync(fake, `#!/usr/bin/env node
-const buf = Buffer.from('记忆', 'utf8')
+  writeFileSync(fake, `const buf = Buffer.from('记忆', 'utf8')
 process.stdout.write(buf.subarray(0, 4), () => {
   setTimeout(() => {
     process.stdout.write(buf.subarray(4), () => process.exit(0))
   }, 60)
 })
 `)
-  chmodSync(fake, 0o755)
-
-  const oldPath = process.env.PATH
-  process.env.PATH = `${bin}:${oldPath}`
+  // 走真实子进程，但用 node 直接执行脚本：Windows 无法把无扩展名的 POSIX 脚本
+  // 当作 `git` 从 PATH 里 spawn（CreateProcess 不认 shebang、.cmd 又必须过 shell），
+  // 前置 PATH 的写法只能跑在 POSIX 上。改为重写 spawn 调用，两端都能测到
+  // 「真实管道 + 分块解码」这条链路，且不再改动 process.env.PATH。
+  const spawnFn = (cmd, args, options) => spawn(process.execPath, [fake, ...args], options)
   try {
-    const result = await runGit(dir, ['show', 'HEAD:x'])
+    const result = await runGit(dir, ['show', 'HEAD:x'], { spawnFn })
     assert.equal(result.ok, true, `假 git 应正常退出：${result.stderr}`)
     assert.equal(result.stdout.includes('\uFFFD'), false, `解码损坏：${JSON.stringify(result.stdout)}`)
     assert.equal(result.stdout, '记忆')
   } finally {
-    process.env.PATH = oldPath
     rmSync(dir, { recursive: true, force: true })
     rmSync(bin, { recursive: true, force: true })
   }
