@@ -1,0 +1,11 @@
+# 统一 LF。本仓库的构建产物 lib/client.js 会把 CSS 以 text loader 原样内联，
+# 工作区一旦被 autocrlf 转成 CRLF，产物就会多出约 2194 行纯行尾噪音。
+* text=auto eol=lf
+
+# 原生二进制/压缩产物即使带 CRLF 也不该被转换
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
