@@ -37,9 +37,18 @@ import {
 // 没有 callback，成功时 Promise 永不 resolve，会导致测试挂起）。
 const realRun = promisify(execFile)
 
+/**
+ * 测试用 git 身份：CI 与裸机常缺 user.name/email（`Author identity unknown`
+ * 会让 commit 失败）。用 `-c` 就地注入，不依赖调用方的全局配置。
+ */
+const GIT_IDENTITY = [
+  '-c', 'user.name=dsh-memory-evolve-test',
+  '-c', 'user.email=test@dsh-memory-evolve.local',
+]
+
 /** git 同步执行助手（测试基建用）。 */
 function sh(dir, args) {
-  return execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
+  return execFileSync('git', [...GIT_IDENTITY, ...args], { cwd: dir, encoding: 'utf8' }).trim()
 }
 
 function tempRoot() {

@@ -529,11 +529,49 @@ agent 会通过 `memory` 工具读写记忆，通过 `skill_manage` 工具管理
 - **到期不清零**缓解"漏一轮"（下回合仍到期），但救不了"从不查"；
 - 若发现模型不执行，可调低 `reviewInterval` 提高到期频率，或检查是否使用了弱遵循模型。
 
+## 开发与构建
+
+插件**零运行时依赖**（`package.json` 无 dependencies），`lib/` 下的产物随仓库提交，因此使用者不需要构建。只有改动 `src/client/**` 时开发者才需要重建客户端 bundle。
+
+**前置条件**：`esbuild` 由 `scripts/build.mjs` 从 DSH 源码 checkout 解析（该脚本不打算给插件加依赖）。默认查找 `$DSH_SOURCE`，未设时用 `~/.dsh/source/current`：
+
+```sh
+# 一次性准备（把 esbuild 装到默认查找路径即可，版本以实际验证过的为准）
+mkdir -p ~/.dsh/source/current && cd ~/.dsh/source/current
+npm install esbuild@0.28.1
+```
+
+**实测通过的 esbuild 版本：`0.28.1`**（产物格式对版本敏感，见 `scripts/build.mjs` 里 text loader 的转义说明）。换版本后请务必按下面的判据核对产物。
+
+**构建**：
+
+```sh
+pnpm build            # 等价于 node scripts/build.mjs，产出 lib/client.js
+```
+
+**行尾必须保持 LF**。本仓库用 `.gitattributes` 固定 `eol=lf`；若工作区被 `core.autocrlf=true` 转成 CRLF，esbuild 的 text loader 会把 `\r\n` 原样内联进 `lib/client.js`，产生约 2194 行**纯行尾噪音** diff（功能等价、但产物与历史不可比）。Windows 上请确认：
+
+```sh
+git config core.autocrlf    # 本仓库内应为 false
+```
+
+**构建正确的判据**（比"看起来跑通了"可靠）：
+
+```sh
+git status --porcelain lib/client.js        # 应为空（产物与 HEAD 一致）
+git hash-object lib/client.js               # 应等于 ↓
+git rev-parse HEAD:lib/client.js
+```
+
 ## 测试
 
 ```sh
-cd dsh-memory-evolve && node --test 'tests/*.test.js'
+cd dsh-memory-evolve && pnpm test      # 等价于 node --test tests
 ```
+
+用**目录**而不是 `'tests/*.test.js'` 通配符：Windows 的 `cmd`/PowerShell 会把引号里的通配符原样传给 node，结果是跑到 0 个用例却仍然"成功退出"（静默假绿）。`node --test <目录>` 由测试运行器自己发现用例，三个平台一致。
+
+测试不需要任何外部服务；涉及 git 的用例会自建临时仓库。若机器未配置 `user.name`/`user.email`，这些用例已用 `git -c` 就地注入测试身份，不依赖全局配置。
 
 ## License
 
