@@ -20,6 +20,7 @@ import {
   findNode,
   formatBytes,
   inferNodeTypeFromPath,
+  matchedCanvasDeny,
   migrateNode,
   normalizeNode,
   openNodeFile,
@@ -125,6 +126,38 @@ test('文件代理：真实文件解析成功（realpath 对比）', () => {
   const res = resolveNodeFile(config, node.id)
   assert.equal(res.error, undefined)
   assert.equal(res.path, realpathSync(realFile))
+})
+
+/*
+ * 跨平台安全边界回归（2026-12-03）：敏感片段原先用 `path.includes('/.ssh/')`，
+ * Windows 路径是 `C:\...\.ssh\id_rsa`，反斜杠永远不含 '/'——该边界在 Windows 上
+ * 等于不存在。这里用纯函数锁死三件事：反斜杠路径命中、目录自身命中、大小写不敏感。
+ * POSIX 上跑同一组断言，保证修复不依赖平台。
+ */
+test('敏感路径匹配：Windows 反斜杠 / 目录自身 / 大小写都要命中', () => {
+  // 反斜杠（Windows 真实形态）
+  assert.equal(matchedCanvasDeny('C:\\Users\\x\\.ssh\\id_rsa'), '/.ssh/')
+  assert.equal(matchedCanvasDeny('D:\\proj\\node_modules\\pkg\\index.js'), '/node_modules/')
+  assert.equal(matchedCanvasDeny('C:\\Users\\x\\AppData\\Roaming\\a.txt'), '/AppData/')
+  // 正斜杠（POSIX 与归一化后形态）
+  assert.equal(matchedCanvasDeny('/home/u/.aws/credentials'), '/.aws/')
+  // 目录自身（缺尾斜杠，原先漏判）
+  assert.equal(matchedCanvasDeny('D:\\proj\\.ssh'), '/.ssh/')
+  // 相对路径
+  assert.equal(matchedCanvasDeny('.ssh/id_rsa'), '/.ssh/')
+  // 大小写不敏感（NTFS 不区分）
+  assert.equal(matchedCanvasDeny('/home/u/.SSH/id_rsa'), '/.ssh/')
+  // 普通文件不得误伤
+  assert.equal(matchedCanvasDeny('D:\\proj\\src\\a.ts'), null)
+  assert.equal(matchedCanvasDeny('D:\\proj\\cert.pem'), null)
+  assert.equal(matchedCanvasDeny(''), null)
+})
+
+test('敏感路径匹配：系统临时目录放行 AppData 规则，但凭据目录仍拒', () => {
+  const tmp = 'C:\\Users\\x\\AppData\\Local\\Temp\\shot.png'
+  assert.equal(matchedCanvasDeny(tmp), null, 'Temp 下的截图/中转文件不该被 AppData 规则误杀')
+  // Temp 下的 .ssh 仍要拒绝（豁免只针对 AppData 这一条）
+  assert.equal(matchedCanvasDeny('C:\\Users\\x\\AppData\\Local\\Temp\\.ssh\\id_rsa'), '/.ssh/')
 })
 
 test('文件代理：真实敏感文件拒绝', () => {
